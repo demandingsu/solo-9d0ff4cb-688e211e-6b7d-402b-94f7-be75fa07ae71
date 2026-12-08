@@ -77,6 +77,11 @@
   <button class="btn" id="btn-reset">载入换机样卡</button>
   <span class="save-status" id="save-status"></span>
 </div>
+<p class="small muted">
+  多老师页协作：每次保存都会生成新修订号；核查与发卡只认本次提交的修订。
+  若另一页面在你核查/发卡前保存了新稿，系统会提示「草稿已更新」，本次旧结果作废，
+  新草稿与学生页已发卡均不受影响。
+</p>
 
 <div class="editor-grid">
   <section class="panel">
@@ -107,6 +112,7 @@
   window.SLUG = {{ slug|tojson }};
   window.LIMITS = {{ limits|tojson }};
   window.SAMPLE_CARD = {{ sample_card|tojson }};
+  window.INITIAL_REVISION = {{ revision|tojson }};
 </script>
 {% endblock %}
 

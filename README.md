@@ -18,7 +18,8 @@
 | 学生按卡点选操作 | `/run/<slug>`，前置不满足的选项禁用；每次选择服务端从开头整段重放，前端无法篡改历史 |
 | 新稿通过核查才可发卡 | 发卡接口内部强制重新 `verify`，`ok=False` 返回 422 并退回 |
 | 退回时原卡照常使用 | 草稿与已发卡分表行存储；发卡才把旧 published 置 `superseded` |
-| SQLite 保存已发的卡 | `cards` 表：draft / published / superseded 三态，版本号递增 |
+| 多老师页并发改同一张卡 | 每张卡维护单调递增 `revision`；核查/发卡携带本次提交的 `base_revision`，写回与发卡用条件 SQL/事务原子校验，期间有新稿保存返回 409，旧报告不挂新稿、旧请求发不出卡 |
+| SQLite 保存已发的卡 | `cards` 表：draft / published / superseded 三态，发卡版本号递增、修订号每次保存递增 |
 | Docker Compose 启动 | `docker compose up --build`，数据落在命名卷 `card-data` 的 `/data/cards.db` |
 
 ## 目录结构
@@ -31,7 +32,7 @@ app/
   app.py        # Flask 路由与 API
   templates/    # index / editor / runner / not_published
   static/       # style.css、editor.js、runner.js
-tests/          # pytest：引擎 13 例 + 网页端到端 10 例
+tests/          # pytest：引擎 13 例 + 网页端到端 17 例（含并发修订号回归）
 Dockerfile、docker-compose.yml、requirements.txt
 ```
 
@@ -66,6 +67,28 @@ CARD_DB_PATH=./cards.db .venv/bin/python -m flask --app app.app run --port 8000
 4. 老师返工改稿：保存的是草稿；若核查失败被退回，学生页仍是上一版已发卡；
    修好重新发卡后版本号 +1，旧版标记 `superseded` 留痕。
 
+## 并发一致性（两个老师页同时改一张卡）
+
+问题背景：旧实现里「保存并核查」分两次请求，核查接口读的是库里**最新草稿**并整行写回；
+发卡前的重新核查同样读最新稿。于是 A 页发起的核查/发卡会盖掉 B 页刚保存的稿，
+甚至把 A 页的旧内容发到学生页。
+
+修复采用**乐观并发（修订号）**：
+
+- 每张卡有一个同 slug 单调递增、永不复用的 `revision`，每次「保存草稿」+1，同时清空旧报告；
+- 前端保存后拿到 `revision`，「保存并核查」「核查通过后发卡」都把
+  **本次提交的卡片内容 + `base_revision`** 一起提交，服务端只核查请求里带来的这份稿，不再读库内最新稿；
+- 核查报告写回用条件 `UPDATE ... WHERE status='draft' AND revision=?`，
+  发卡用单条 `BEGIN IMMEDIATE` 事务复核修订号与内容后再切换 published；
+- 写回/发卡前若已有新稿保存（修订号前进），返回 `409 {"stale": true}`，
+  提示「草稿已更新」：**新草稿保留、已发卡保留、旧报告不挂新稿、旧请求发不出卡**，前端弹窗后刷新；
+- 若草稿已被另一页面抢先发卡（草稿行消失），返回 404，前端同样提示并刷新；
+- 核查的 BFS 在 Python 内计算、不持数据库写锁，写事务用 `BEGIN IMMEDIATE` 串行化，
+  因此核查期间另一页面仍可保存，学生端对已发卡的操作全程不受影响。
+
+两个维度的编号：`version` 是发卡版本号（只在真正发卡时 +1，首次发卡为 v1），
+`revision` 是草稿修订号（每次保存 +1，跨发卡持续递增）。老库启动时自动补 `revision` 列。
+
 ## 测试
 
 ```bash
@@ -74,7 +97,9 @@ CARD_DB_PATH=./cards.db .venv/bin/python -m flask --app app.app run --port 8000
 ```
 
 覆盖：漏检发现与复走、死路检测、前置锁定、作废重记、环上 BFS 终止、
-30 步/12 项上限、引用完整性、发卡门禁、退回不影响学生页、前端历史防篡改。
+30 步/12 项上限、引用完整性、发卡门禁、退回不影响学生页、前端历史防篡改，
+以及并发回归（保存即换修订号并清报告、旧核查 409 不挂报告、旧发卡 409 保留新稿与已发卡、
+核查只认本次提交、多线程交错保存/核查/发卡、修订号跨发卡单调、老库迁移）。
 
 ## 已知余项
 

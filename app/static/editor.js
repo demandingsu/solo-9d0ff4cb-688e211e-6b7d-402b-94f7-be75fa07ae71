@@ -6,6 +6,8 @@
   const SLUG = window.SLUG;
   const LIMITS = window.LIMITS;
   const SAMPLE = window.SAMPLE_CARD;
+  // 本页面持有的草稿修订号；保存成功后更新，核查/发卡必须回传它
+  let baseRevision = window.INITIAL_REVISION;
 
   const $ = (sel) => document.querySelector(sel);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
@@ -215,11 +217,29 @@
     return { status: r.status, data: await r.json() };
   }
 
+  // 另一页面已保存更新的草稿：本页的核查/发卡结果作废，提示后整页刷新
+  function handleStale(data) {
+    setStatus('草稿已被另一页面更新，本页结果未生效', 'bad');
+    alert((data && data.errors ? data.errors.join('\n') :
+      '草稿已被另一页面更新，本次核查/发卡针对的是旧稿，结果未生效。') +
+      '\n\n新草稿与学生页已发卡均保持不变。\n点击确定后刷新页面查看最新草稿。');
+    location.reload();
+  }
+
+  // 草稿已不存在（通常是另一页面已抢先发卡）：本页不再持有可提交的稿
+  function handleDraftGone(data) {
+    setStatus('草稿已被另一页面发卡，本页内容已过期', 'bad');
+    alert((data && data.errors ? data.errors.join('\n') : '草稿不存在，可能已被另一页面发卡。') +
+      '\n\n点击确定后刷新页面。');
+    location.reload();
+  }
+
   async function saveDraft() {
     setStatus('保存中…');
     const { status, data } = await callApi(`/api/cards/${SLUG}/draft`, { card: collect() });
     if (data.ok) {
-      setStatus(`草稿已保存（${new Date().toLocaleTimeString()}）`, 'ok');
+      baseRevision = data.revision;
+      setStatus(`草稿已保存（修订 ${baseRevision}，${new Date().toLocaleTimeString()}）`, 'ok');
       return true;
     }
     setStatus('保存被拒：' + (data.errors || []).join('；'), 'bad');
@@ -227,10 +247,23 @@
     return false;
   }
 
+  // 核查/发卡都带上「本次提交的稿 + 保存时拿到的修订号」
+  function submission() {
+    return { card: collect(), base_revision: baseRevision };
+  }
+
   async function verifyCard() {
     if (!(await saveDraft())) return null;
     setStatus('核查中：正在从开头遍历所有可达情况…');
-    const { data } = await callApi(`/api/cards/${SLUG}/verify`, {});
+    const { status, data } = await callApi(`/api/cards/${SLUG}/verify`, submission());
+    if (status === 409) {
+      handleStale(data);
+      return null;
+    }
+    if (status === 404) {
+      handleDraftGone(data);
+      return null;
+    }
     return data;
   }
 
@@ -249,7 +282,16 @@
       location.reload();
       return;
     }
-    const { data } = await callApi(`/api/cards/${SLUG}/publish`, {});
+    setStatus('核查通过，正在发卡…');
+    const { status, data } = await callApi(`/api/cards/${SLUG}/publish`, submission());
+    if (status === 409) {
+      handleStale(data);
+      return;
+    }
+    if (status === 404) {
+      handleDraftGone(data);
+      return;
+    }
     if (data.ok) {
       setStatus(`已发卡 v${data.version}，学生页已更新`, 'ok');
       if (confirm('发卡成功，是否打开学生页？')) location.href = data.redirect;

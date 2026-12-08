@@ -82,6 +82,7 @@ def teacher_edit(slug: str):
         slug=slug,
         card=card,
         report=report,
+        revision=(draft or published)["revision"],
         has_published=published is not None,
         published_version=published["version"] if published else None,
         limits={"max_steps": 30, "max_checks": 12},
@@ -149,44 +150,108 @@ def api_save_draft(slug: str):
         content = validate_card(_json_body().get("card", {}))
     except CardError as exc:
         return jsonify({"ok": False, "errors": exc.errors}), 400
-    # 退回时保留上一次核查报告没有意义：保存即清掉，逼老师重新核查
+    # 保存即产生新修订并清掉旧核查报告：别的页面正在进行的核查/发卡
+    # 之后会因修订号对不上而失败，不会把旧结果写到这份新稿上。
     saved = store.save_draft(slug, content, report=None)
-    return jsonify({"ok": True, "id": saved["id"], "version": saved["version"]})
+    return jsonify({
+        "ok": True,
+        "id": saved["id"],
+        "version": saved["version"],
+        "revision": saved["revision"],
+    })
+
+
+def _submission(data: dict) -> tuple[dict | None, int | None, list[str]]:
+    """解析核查/发卡请求里「本次提交的稿」及其修订号。"""
+    errors: list[str] = []
+    if "card" not in data:
+        errors.append("缺少本次提交的卡片内容 card")
+    if "base_revision" not in data:
+        errors.append("缺少本次提交的修订号 base_revision")
+    if errors:
+        return None, None, errors
+    try:
+        base_revision = int(data["base_revision"])
+    except (TypeError, ValueError):
+        return None, None, ["base_revision 必须是整数"]
+    if base_revision <= 0:
+        return None, None, ["base_revision 必须为正整数"]
+    return data.get("card", {}), base_revision, []
+
+
+def _stale_payload() -> tuple:
+    return jsonify({
+        "ok": False,
+        "stale": True,
+        "errors": [
+            "草稿已被另一页面更新：本次核查/发卡针对的是旧稿，结果已作废。"
+            "新草稿与学生页已发卡均保持不变，请刷新页面后重新核查。"
+        ],
+    }), 409
 
 
 @app.post("/api/cards/<slug>/verify")
 def api_verify(slug: str):
+    """核查本次提交的稿；仅当草稿仍是同一修订时才把报告写回。"""
     if not _slug_ok(slug):
         abort(404)
     draft = store.get_draft(slug)
     if draft is None:
         return jsonify({"ok": False, "errors": ["没有草稿，请先保存"]}), 404
-    report = verify(draft["content"])
-    # 核查结果回写到草稿，供页面展示复走路线
-    store.save_draft(slug, draft["content"], report=report)
-    return jsonify(_report_with_routes(slug, draft["content"], report))
+    data = _json_body()
+    content, base_revision, errors = _submission(data)
+    if errors:
+        return jsonify({"ok": False, "errors": errors}), 400
+    try:
+        content = validate_card(content)
+    except CardError as exc:
+        return jsonify({"ok": False, "errors": exc.errors}), 400
+    # 核查的是请求里带来的本次提交，不读库里的「最新稿」
+    report = verify(content)
+    # 写回前原子校验修订号：期间另一页存了新稿 => 409，报告不写回
+    saved = store.attach_report_if_current(slug, base_revision, report)
+    if saved is None:
+        return _stale_payload()
+    return jsonify(_report_with_routes(slug, content, report))
 
 
 @app.post("/api/cards/<slug>/publish")
 def api_publish(slug: str):
+    """核查本次提交的稿，通过且修订号仍匹配时才发卡。"""
     if not _slug_ok(slug):
         abort(404)
     draft = store.get_draft(slug)
     if draft is None:
         return jsonify({"ok": False, "errors": ["没有草稿，无法发卡"]}), 404
-    # 发卡前强制重新核查，杜绝拿着旧报告发卡
-    report = verify(draft["content"])
+    data = _json_body()
+    content, base_revision, errors = _submission(data)
+    if errors:
+        return jsonify({"ok": False, "errors": errors}), 400
+    try:
+        content = validate_card(content)
+    except CardError as exc:
+        return jsonify({"ok": False, "errors": exc.errors}), 400
+    # 发卡前强制核查「本次提交」，杜绝拿着别的页面/旧报告的稿发卡
+    report = verify(content)
     if not report["ok"]:
-        store.save_draft(slug, draft["content"], report=report)
+        # 退回报告同样只允许挂在同一修订的草稿上
+        saved = store.attach_report_if_current(slug, base_revision, report)
+        if saved is None:
+            return _stale_payload()
         return jsonify({
             "ok": False,
             "errors": ["核查未通过，已退回，学生页继续使用原卡"],
-            "report": _report_with_routes(slug, draft["content"], report),
+            "report": _report_with_routes(slug, content, report),
         }), 422
-    published = store.publish(slug, draft["content"], report)
+    outcome, published = store.publish_if_current(
+        slug, base_revision, content, report
+    )
+    if outcome == "stale":
+        return _stale_payload()
     return jsonify({
         "ok": True,
         "version": published["version"],
+        "revision": published["revision"],
         "redirect": url_for("student_run", slug=slug),
     })
 
