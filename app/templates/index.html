@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}实训卡列表{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>实训卡列表</h1>
+  <button class="btn primary" id="btn-new">新建实训卡</button>
+</div>
+
+<div class="grid2">
+  <section class="panel">
+    <h2>新建卡片</h2>
+    <form id="new-form" class="stack">
+      <label>卡标识（英文小写，用于网址）
+        <input name="slug" placeholder="例如 white-balance-2026" pattern="[a-z0-9][a-z0-9-]{1,63}" required>
+      </label>
+      <label>标题
+        <input name="title" placeholder="例如 白平衡核查实训卡" required>
+      </label>
+      <div class="row">
+        <button class="btn" type="submit">创建草稿</button>
+        <span class="err" id="new-err"></span>
+      </div>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>已有卡片（{{ cards|length }}）</h2>
+    {% if not cards %}
+      <p class="muted">还没有卡片。系统已内置一张换机样卡草稿。</p>
+    {% endif %}
+    {% for item in cards %}
+    <div class="card-row">
+      <div>
+        <strong>{{ item.published.title if item.published else item.draft.title }}</strong>
+        <div class="muted small">标识：{{ item.slug }} · 已发版本数：{{ item.published_versions }}</div>
+      </div>
+      <div class="row gap">
+        <a class="btn" href="{{ url_for('teacher_edit', slug=item.slug) }}">老师编辑</a>
+        {% if item.published %}
+          <a class="btn primary" href="{{ url_for('student_run', slug=item.slug) }}">学生进入</a>
+        {% else %}
+          <span class="tag warn">未发卡</span>
+        {% endif %}
+        {% if item.draft %}
+          <span class="tag">有草稿（v{{ item.draft.version }}）</span>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById('btn-new').addEventListener('click', () => {
+  document.getElementById('new-form').scrollIntoView({behavior: 'smooth'});
+});
+document.getElementById('new-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const body = {
+    slug: f.slug.value.trim(),
+    card: {
+      title: f.title.value.trim(),
+      description: '',
+      checks: [
+        {id: 'c1', label: '必检项 1', required: true}
+      ],
+      start: 's1',
+      steps: [
+        {id: 's1', title: '第 1 步', body: '', options: [
+          {id: 'o1a', label: '完成并交卷', goto: null, requires: [],
+           records: ['c1'], invalidates: [], submit: true}
+        ]}
+      ]
+    }
+  };
+  const r = await fetch('/api/cards', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body)
+  });
+  const data = await r.json();
+  if (data.ok) location.href = data.redirect;
+  else document.getElementById('new-err').textContent = (data.errors || []).join('；');
+});
+</script>
+{% endblock %}
+{% block tail_scripts %}{% endblock %}

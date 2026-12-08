@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}实训卡{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="{{ url_for('index') }}">摄影实训卡 · 白平衡换机核查</a>
+  <nav>
+    <a href="{{ url_for('index') }}">卡列表</a>
+  </nav>
+</header>
+<main class="container">
+  {% block content %}{% endblock %}
+</main>
+<footer class="foot">Flask + SQLite · 草稿通过核查后才会发到学生页</footer>
+{% block scripts %}{% endblock %}
+{% block tail_scripts %}{% endblock %}
+</body>
+</html>

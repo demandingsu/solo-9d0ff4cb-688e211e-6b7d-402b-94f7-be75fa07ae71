@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}卡片尚未发布{% endblock %}
+{% block content %}
+<section class="panel narrow center">
+  <h1>该卡还没有发到学生页</h1>
+  <p class="muted">标识：<code>{{ slug }}</code></p>
+  <p>老师保存草稿并通过核查、点击「发卡」后，学生才能进入。退回修改期间学生页继续使用上一张已发的卡。</p>
+  <p><a class="btn primary" href="{{ url_for('teacher_edit', slug=slug) }}">去老师编辑页</a>
+     <a class="btn" href="{{ url_for('index') }}">返回列表</a></p>
+</section>
+{% endblock %}

@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}老师编辑 · {{ card.title }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>老师编辑：{{ card.title }}</h1>
+    <div class="muted small">
+      卡标识 <code>{{ slug }}</code>
+      {% if has_published %}· 学生页当前使用已发版本 v{{ published_version }}{% else %}· 尚未发卡{% endif %}
+    </div>
+  </div>
+  <div class="row gap">
+    <a class="btn" href="{{ url_for('index') }}">返回列表</a>
+    <a class="btn" target="_blank" href="{{ url_for('teacher_replay', slug=slug) }}">打开复走页</a>
+  </div>
+</div>
+
+{% if report %}
+<div class="report {{ 'pass' if report.ok else 'fail' }}" id="report-box">
+  {% if report.ok %}
+    <strong>✅ 核查通过：从开头遍历 {{ report.stats.states }} 个可达状态，未发现漏检交卷，存在合格交卷路线。</strong>
+    {% if report.passing_route %}
+    <div class="issue-box">
+      <strong>一条合格交卷路线：</strong>
+      <ol class="route">
+        {% for line in describe(card, report.passing_route) %}
+        <li>【{{ line.step_title }}】选择「{{ line.option_label }}」<span class="muted">{{ line.note }}</span></li>
+        {% endfor %}
+      </ol>
+      <a class="btn ok" target="_blank"
+         href="{{ url_for('teacher_replay', slug=slug) }}?route={{ report.passing_route|join(',') }}">在网页复走这条路线</a>
+    </div>
+    {% endif %}
+  {% else %}
+    <strong>⛔ 核查未通过（{{ report.issues }} 类问题），不能发卡。已退回草稿，学生页原卡照常使用。</strong>
+    {% for leak in report.leaks %}
+    <div class="issue-box">
+      <strong>漏检交卷 #{{ loop.index }}：</strong>在【{{ leak.endpoint_step }}】选择「{{ leak.option_label }}」即可交卷，
+      但缺少必检：<b class="err">{{ leak.missing_labels|join('、') }}</b>
+      <ol class="route">
+        {% for line in describe(card, leak.route) %}
+        <li>【{{ line.step_title }}】选择「{{ line.option_label }}」<span class="muted">{{ line.note }}</span></li>
+        {% endfor %}
+      </ol>
+      <a class="btn danger" target="_blank"
+         href="{{ url_for('teacher_replay', slug=slug) }}?route={{ leak.route|join(',') }}">在网页复走这条漏检路线</a>
+    </div>
+    {% endfor %}
+    {% if report.no_pass %}
+    <div class="issue-box">
+      <strong>走不到合格交卷：</strong>{{ report.no_pass.reason }}
+      <ol class="route">
+        {% for line in describe(card, report.no_pass.route) %}
+        <li>【{{ line.step_title }}】选择「{{ line.option_label }}」<span class="muted">{{ line.note }}</span></li>
+        {% endfor %}
+      </ol>
+      <a class="btn danger" target="_blank"
+         href="{{ url_for('teacher_replay', slug=slug) }}?route={{ report.no_pass.route|join(',') }}">在网页复走这条路线</a>
+    </div>
+    {% endif %}
+  {% endif %}
+  {% if report.unreachable_steps %}
+  <div class="issue-box">
+    <strong>提示：以下步骤从起点走不到</strong>
+    <span class="muted">（不阻断发卡，但建议处理）：</span>
+    {% for s in report.unreachable_steps %}<span class="tag warn">{{ s.id }} {{ s.title }}</span> {% endfor %}
+  </div>
+  {% endif %}
+  <div class="small muted">统计：状态数 {{ report.stats.states }} · 步骤 {{ report.stats.steps }} · 检查 {{ report.stats.checks }} · 必检 {{ report.stats.required }}</div>
+</div>
+{% endif %}
+
+<div class="toolbar row gap">
+  <button class="btn primary" id="btn-save">保存草稿</button>
+  <button class="btn" id="btn-verify">保存并核查</button>
+  <button class="btn ok" id="btn-publish">核查通过后发卡到学生页</button>
+  <button class="btn" id="btn-reset">载入换机样卡</button>
+  <span class="save-status" id="save-status"></span>
+</div>
+
+<div class="editor-grid">
+  <section class="panel">
+    <h2>基本信息</h2>
+    <div class="stack">
+      <label>卡片标题 <input type="text" id="f-title"></label>
+      <label>场景说明 <textarea id="f-desc"></textarea></label>
+      <label>起始步骤
+        <select id="f-start"></select>
+      </label>
+    </div>
+    <h2 style="margin-top:18px">检查项（最多 {{ limits.max_checks }} 项，勾选=交卷时必须有效）</h2>
+    <div class="limits" id="check-limits"></div>
+    <div id="checks-box"></div>
+    <button class="btn" id="btn-add-check">增加检查项</button>
+  </section>
+
+  <section class="panel">
+    <h2>步骤与选项（最多 {{ limits.max_steps }} 步）</h2>
+    <div class="limits" id="step-limits"></div>
+    <div id="steps-box"></div>
+    <button class="btn" id="btn-add-step">增加步骤</button>
+  </section>
+</div>
+
+<script>
+  window.INITIAL_CARD = {{ card|tojson }};
+  window.SLUG = {{ slug|tojson }};
+  window.LIMITS = {{ limits|tojson }};
+  window.SAMPLE_CARD = {{ sample_card|tojson }};
+</script>
+{% endblock %}
+
+{% block tail_scripts %}
+<script src="{{ url_for('static', filename='editor.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}{{ '路线复走' if mode == 'replay' else '学生实训' }} · {{ card.title }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ card.title }}</h1>
+    <div class="muted small">
+      {% if mode == 'replay' %}
+        <span class="tag info">老师复走模式（草稿，不影响学生页）</span>
+      {% else %}
+        <span class="tag ok">学生实训模式 · 已发版本 v{{ card_version }}</span>
+      {% endif %}
+      标识 <code>{{ slug }}</code>
+    </div>
+  </div>
+  <div class="row gap">
+    {% if mode == 'replay' %}
+      <a class="btn" href="{{ url_for('teacher_edit', slug=slug) }}">回编辑页</a>
+    {% else %}
+      <a class="btn" href="{{ url_for('index') }}">返回列表</a>
+    {% endif %}
+    <button class="btn" id="btn-restart">从头开始</button>
+  </div>
+</div>
+
+{% if mode == 'replay' %}
+<div class="banner info" id="replay-banner">
+  复走模式：可按核查报告给出的路线逐步重放，也可自由点选验证其他走法。
+  <div class="small" id="replay-route"></div>
+</div>
+{% endif %}
+
+<div class="run-grid">
+  <section>
+    <div id="banner-slot"></div>
+    <div class="step-card" id="step-card">
+      <div class="muted">加载中…</div>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <h2>检查项状态</h2>
+    <p class="small muted">带 * 为交卷时必须有效的检查</p>
+    <ul class="check-list" id="check-list"></ul>
+    <h2 style="margin-top:16px">已走操作</h2>
+    <ol class="history" id="history"></ol>
+    <div class="small muted">当前路线 <span class="pill-route" id="route-pill"></span></div>
+  </aside>
+</div>
+
+<script>
+  window.RUN = {
+    slug: {{ slug|tojson }},
+    mode: {{ mode|tojson }},
+    card: {{ card|tojson }},
+    initialRoute: {{ request.args.get('route', '')|tojson }}
+  };
+</script>
+{% endblock %}
+
+{% block tail_scripts %}
+<script src="{{ url_for('static', filename='runner.js') }}"></script>
+{% endblock %}
